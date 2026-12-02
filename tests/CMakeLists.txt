@@ -8,6 +8,8 @@ FetchContent_MakeAvailable(googletest)
 
 add_executable(kredis_tests
   test_resp.cpp
+  test_hashtable.cpp
+  test_store.cpp
 )
 target_link_libraries(kredis_tests PRIVATE kredis_core GTest::gtest_main)
 include(GoogleTest)

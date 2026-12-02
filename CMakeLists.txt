@@ -13,6 +13,8 @@ add_compile_options(-Wall -Wextra)
 
 add_library(kredis_core STATIC
   src/resp.cpp
+  src/hashtable.cpp
+  src/store.cpp
 )
 target_include_directories(kredis_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 
