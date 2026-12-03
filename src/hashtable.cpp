@@ -48,7 +48,7 @@ bool HashTable::insertInto(std::vector<Slot>& t, Slot&& slot) {
     const size_t idx = (h + i + (i * i) / 2) & mask;
     Slot& s = t[idx];
     if (s.state == Slot::kEmpty || s.state == Slot::kTombstone) {
-      if (s.state == Slot::kTombstone && &t == &primary_) --tombstones_;
+      if (s.state == Slot::kTombstone) --tombstones_;
       s = std::move(slot);
       return true;
     }
@@ -82,7 +82,11 @@ void HashTable::migrateStep(size_t n) {
       moved.value = std::move(s.value);
       moved.expiresAtMs = s.expiresAtMs;
       insertInto(secondary_, std::move(moved));
-      s.state = Slot::kEmpty;
+      // IMPORTANT: mark the vacated slot as a tombstone, NOT empty. Lookup
+      // stops at the first empty slot, so clearing it here would sever the
+      // probe chain and strand any non-migrated entries that hash behind it.
+      s.state = Slot::kTombstone;
+      ++tombstones_;
     }
     if (migrate_from_ == primary_.size()) {
       primary_.swap(secondary_);
@@ -151,11 +155,14 @@ bool HashTable::erase(const std::string& key) {
   if (rehashing_) {
     size_t sIdx = locate(secondary_, h, key);
     if (sIdx != kNpos) {
-      secondary_[sIdx].state = Slot::kEmpty;
+      // Also a tombstone, never empty: same probe-chain argument as for
+      // migration out of the primary table.
+      secondary_[sIdx].state = Slot::kTombstone;
       secondary_[sIdx].hash = 0;
       secondary_[sIdx].key.clear();
       secondary_[sIdx].value.clear();
       secondary_[sIdx].expiresAtMs = -1;
+      ++tombstones_;
       --size_;
       migrateStep(kMigratePerOp);
       return true;
