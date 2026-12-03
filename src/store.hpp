@@ -47,6 +47,11 @@ class Store {
   enum class IncrStatus { Ok, NotInteger, Overflow };
   IncrStatus incrby(const std::string& key, int64_t delta, int64_t* out);
 
+  // Active expiry. Call repeatedly until false (or until your time budget is
+  // up) to drain expired keys; the scan position is kept between calls.
+  void resetSweep();
+  bool nextExpired(std::string* victim);
+
   void flushAll();
 
   size_t size() const { return table_.size(); }
@@ -67,6 +72,8 @@ class Store {
   size_t expirable_count_ = 0;
   size_t estimate_ = 0;  // sum of key+value bytes
   Clock clock_;
+  bool sweep_started_ = false;
+  HashTable::Iterator sweep_iter_{nullptr};
   StoreStats stats_;
 };
 

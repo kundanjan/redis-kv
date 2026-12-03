@@ -125,10 +125,35 @@ Store::IncrStatus Store::incrby(const std::string& key, int64_t delta,
   return IncrStatus::Ok;
 }
 
+void Store::resetSweep() {
+  sweep_started_ = false;
+  sweep_iter_ = HashTable::Iterator(nullptr);
+}
+
+bool Store::nextExpired(std::string* victim) {
+  if (!sweep_started_) {
+    sweep_iter_ = table_.begin();
+    sweep_started_ = true;
+  }
+  std::string key;
+  const HashTable::Slot* slot = nullptr;
+  while (sweep_iter_.next(key, slot)) {
+    if (isExpired(*slot)) {
+      evictExpired(key);
+      *victim = key;
+      return true;
+    }
+  }
+  sweep_started_ = false;
+  sweep_iter_ = HashTable::Iterator(nullptr);
+  return false;
+}
+
 void Store::flushAll() {
   table_.clear();
   expirable_count_ = 0;
   estimate_ = 0;
+  resetSweep();
 }
 
 }  // namespace kr
