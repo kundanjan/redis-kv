@@ -137,6 +137,10 @@ bool HashTable::insert(const std::string& key, std::string value,
   return false;
 }
 
+void HashTable::finishRehash() {
+  while (rehashing_) migrateStep(SIZE_MAX);
+}
+
 bool HashTable::erase(const std::string& key) {
   const uint64_t h = hashKey(key);
   size_t pIdx = locate(primary_, h, key);

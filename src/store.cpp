@@ -132,6 +132,10 @@ void Store::resetSweep() {
 
 bool Store::nextExpired(std::string* victim) {
   if (!sweep_started_) {
+    // A sweep pass must run against a single, stable table: advance any
+    // in-flight incremental rehash to completion before starting, otherwise
+    // the mid-pass table swap can strand unscanned entries behind the cursor.
+    table_.finishRehash();
     sweep_iter_ = table_.begin();
     sweep_started_ = true;
   }
