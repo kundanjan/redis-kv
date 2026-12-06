@@ -35,9 +35,9 @@ class Server {
 
   int createListener(const Options& opt);
   int acceptLoop();
-  void readConn(Conn* c);
+  bool readConn(Conn* c);   // returns false if c was closed/freed
   void processInput(Conn* c);
-  void tryFlush(Conn* c);
+  bool tryFlush(Conn* c);   // returns false if c was closed/freed
   void setEvents(Conn* c, bool wantOut);
   void closeConn(Conn* c);
   void activeSweep();

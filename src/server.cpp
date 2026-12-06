@@ -110,9 +110,9 @@ int Server::run(const Options& opt) {
       Conn* c = static_cast<Conn*>(ptr);
       const uint32_t evs = events[i].events;
       if (evs & (EPOLLERR | EPOLLHUP)) { closeConn(c); continue; }
-      if (evs & EPOLLIN) readConn(c);
-      if (!c->dead && (evs & EPOLLOUT)) tryFlush(c);
-      if (c->dead) closeConn(c);
+      bool alive = true;
+      if (evs & EPOLLIN) alive = readConn(c);
+      if (alive && (evs & EPOLLOUT)) alive = tryFlush(c);
     }
     if (nowMs() >= next_sweep) {
       activeSweep();
@@ -162,7 +162,7 @@ int Server::acceptLoop() {
   return 0;
 }
 
-void Server::readConn(Conn* c) {
+bool Server::readConn(Conn* c) {
   char chunk[kReadChunk];
   for (;;) {
     ssize_t r = ::recv(c->fd, chunk, sizeof chunk, 0);
@@ -171,24 +171,28 @@ void Server::readConn(Conn* c) {
       if (c->inbuf.size() > kMaxInbuf) {
         c->outbuf += "-ERR Protocol error: request too large\r\n";
         c->dead = true;
-        return;
+        break;
       }
     } else if (r == 0) {
       closeConn(c);
-      return;
+      return false;
     } else {
       const int e = errno;
       if (e == EAGAIN || e == EWOULDBLOCK) break;
       if (e == EINTR) continue;
       closeConn(c);
-      return;
+      return false;
     }
   }
   processInput(c);
   // Flush replies (including protocol-error responses) even if the connection
   // is marked for closing, so the client sees the error before we drop it.
-  tryFlush(c);
-  if (c->dead) closeConn(c);
+  if (!tryFlush(c)) return false;
+  if (c->dead) {
+    closeConn(c);
+    return false;
+  }
+  return true;
 }
 
 void Server::processInput(Conn* c) {
@@ -222,7 +226,7 @@ void Server::setEvents(Conn* c, bool wantOut) {
   epoll_ctl(epfd_, EPOLL_CTL_MOD, c->fd, &ev);
 }
 
-void Server::tryFlush(Conn* c) {
+bool Server::tryFlush(Conn* c) {
   while (!c->outbuf.empty()) {
     ssize_t n = ::send(c->fd, c->outbuf.data(), c->outbuf.size(), MSG_NOSIGNAL);
     if (n > 0) {
@@ -234,13 +238,14 @@ void Server::tryFlush(Conn* c) {
       if (e == EINTR) continue;
       if (e == EAGAIN || e == EWOULDBLOCK) {
         if (!c->want_out) { c->want_out = true; setEvents(c, true); }
-        return;
+        return true;
       }
     }
     closeConn(c);
-    return;
+    return false;
   }
   if (c->want_out) { c->want_out = false; setEvents(c, false); }
+  return true;
 }
 
 void Server::activeSweep() {
