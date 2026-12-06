@@ -185,7 +185,10 @@ void Server::readConn(Conn* c) {
     }
   }
   processInput(c);
-  if (!c->dead) tryFlush(c);
+  // Flush replies (including protocol-error responses) even if the connection
+  // is marked for closing, so the client sees the error before we drop it.
+  tryFlush(c);
+  if (c->dead) closeConn(c);
 }
 
 void Server::processInput(Conn* c) {
@@ -199,6 +202,7 @@ void Server::processInput(Conn* c) {
       bool close_conn = false;
       executeCommand(env_, args, c->outbuf, close_conn);
       ++env_.total_commands;
+      pos += consumed;  // advance past the completed command
       if (close_conn) { c->dead = true; break; }
     } else if (pr == ParseResult::Error) {
       c->outbuf += "-ERR Protocol error: " + err + "\r\n";
