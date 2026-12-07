@@ -63,6 +63,7 @@ class Store {
   StoreStats& stats() { return stats_; }
 
  private:
+  int64_t nowMs() const { return clock_ ? clock_() : realNowMs(); }
   bool isExpired(const HashTable::Slot& s) const {
     return s.expiresAtMs >= 0 && nowMs() >= s.expiresAtMs;
   }
