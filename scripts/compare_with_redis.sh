@@ -38,6 +38,10 @@ for i in $(seq 1 100); do
   sleep 0.05
 done
 
+# Start both sides from the same clean state (Redis may hold keys from
+# earlier benchmark runs; our server starts empty by definition).
+redis-cli -h "$REDIS_HOST" -p "$REDIS_PORT" FLUSHALL >/dev/null 2>&1 || true
+
 python3 scripts/transcript.py --host 127.0.0.1 --port "$OUR_PORT" > "$TMP/ours.txt"
 python3 scripts/transcript.py --host "$REDIS_HOST" --port "$REDIS_PORT" > "$TMP/redis.txt"
 
