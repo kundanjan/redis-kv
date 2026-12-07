@@ -1,0 +1,53 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  build-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Redis (for comparison tests)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y redis-server redis-tools
+
+      - name: Configure and build (Release)
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build -j$(nproc)
+
+      - name: Unit tests (GoogleTest)
+        run: ctest --test-dir build --output-on-failure
+
+      - name: Integration tests (raw wire, partial reads, pipelining, stress)
+        run: python3 tests/integration_test.py --server ./build/kredis-server --iters 50
+
+      - name: Transcript comparison against real Redis
+        run: |
+          redis-server --port 6379 --daemonize yes
+          bash scripts/compare_with_redis.sh \
+            --server ./build/kredis-server \
+            --our-port 6390 --redis-port 6379
+
+  sanitizers:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure and build (ASan + UBSan)
+        run: |
+          cmake -S . -B build-asan -DCMAKE_BUILD_TYPE=Debug \
+            -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer" \
+            -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=address,undefined"
+          cmake --build build-asan -j$(nproc)
+
+      - name: Unit tests under sanitizers
+        run: ctest --test-dir build-asan --output-on-failure
+
+      - name: Integration tests under sanitizers
+        run: python3 tests/integration_test.py --server ./build-asan/kredis-server --iters 100
