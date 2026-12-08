@@ -13,8 +13,28 @@ ParseResult RespParser::parse(const std::string& buf, size_t pos,
 
   size_t i = pos;
   if (buf[i] != '*') {
-    err = "expected '*', got '" + std::string(1, buf[i]) + "'";
-    return ParseResult::Error;
+    // Inline command (Redis compatibility): a single line of space-separated
+    // tokens, e.g. "PING\r\n" or "SET k v\r\n". redis-benchmark --threads
+    // uses this form for a few handshake probes, and redis-cli accepts it too.
+    size_t nl = buf.find('\n', i);
+    if (nl == std::string::npos) return ParseResult::NeedMore;
+    if (nl > i && buf[nl - 1] == '\r') --nl;  // trim CR
+    size_t tok_start = std::string::npos;
+    for (size_t k = i; k <= nl; ++k) {
+      const bool ws = k == nl || buf[k] == ' ' || buf[k] == '\t' || buf[k] == '\r';
+      if (!ws && tok_start == std::string::npos) {
+        tok_start = k;
+      } else if (ws && tok_start != std::string::npos) {
+        out_args.emplace_back(buf, tok_start, k - tok_start);
+        tok_start = std::string::npos;
+      }
+    }
+    if (out_args.empty()) {
+      err = "empty inline command";
+      return ParseResult::Error;
+    }
+    consumed = (buf.find('\n', i) - pos) + 1;  // include the newline
+    return ParseResult::Complete;
   }
   ++i;
 

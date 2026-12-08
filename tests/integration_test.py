@@ -223,8 +223,8 @@ def test_large_value(w):
 
 
 def test_malformed(w):
-    # Bad first byte.
-    w.send(b"GET foo\r\n")
+    # Invalid bulk length: errors immediately, all bytes present.
+    w.send(b"*1\r\n$abc\r\n")
     r = w.read_reply()
     assert r[0] == "error", r
     # Server must close after protocol error; try to read -> EOF.

@@ -42,6 +42,43 @@ TEST(RespParser, EmptyBulk) {
   EXPECT_EQ(args[1], "");
 }
 
+TEST(RespParser, InlineCommands) {
+  std::vector<std::string> args;
+  size_t consumed = 0;
+  std::string err;
+
+  EXPECT_EQ(parse("PING\r\n", args, consumed, err), ParseResult::Complete);
+  ASSERT_EQ(args.size(), 1u);
+  EXPECT_EQ(args[0], "PING");
+  EXPECT_EQ(consumed, 6u);
+
+  EXPECT_EQ(parse("SET k v\r\n", args, consumed, err), ParseResult::Complete);
+  ASSERT_EQ(args.size(), 3u);
+  EXPECT_EQ(args[0], "SET");
+  EXPECT_EQ(args[1], "k");
+  EXPECT_EQ(args[2], "v");
+
+  // Tabs count as whitespace; CR is trimmed before the newline.
+  EXPECT_EQ(parse("GET\tkey\r\n", args, consumed, err), ParseResult::Complete);
+  ASSERT_EQ(args.size(), 2u);
+  EXPECT_EQ(args[0], "GET");
+  EXPECT_EQ(args[1], "key");
+
+  // Partial inline: no newline yet.
+  EXPECT_EQ(parse("PING", args, consumed, err), ParseResult::NeedMore);
+  // Empty line is a protocol error.
+  EXPECT_EQ(parse("\r\n", args, consumed, err), ParseResult::Error);
+
+  // Mixed inline commands in one buffer.
+  const std::string two = "PING\r\nECHO hi\r\n";
+  EXPECT_EQ(parse(two, args, consumed, err), ParseResult::Complete);
+  EXPECT_EQ(args[0], "PING");
+  EXPECT_EQ(parse(two, args, consumed, err, consumed), ParseResult::Complete);
+  ASSERT_EQ(args.size(), 2u);
+  EXPECT_EQ(args[0], "ECHO");
+  EXPECT_EQ(args[1], "hi");
+}
+
 TEST(RespParser, EmptyArray) {
   const std::string frame = "*0\r\n";
   std::vector<std::string> args;
@@ -108,7 +145,8 @@ TEST(RespParser, RejectsFragments) {
   size_t consumed = 0;
   std::string err;
 
-  EXPECT_EQ(parse("PING\r\n", args, consumed, err), ParseResult::Error);
+  // "PING\r\n" is now a valid inline command, not a fragment.
+  EXPECT_EQ(parse("PING\r\n", args, consumed, err), ParseResult::Complete);
   EXPECT_EQ(parse("*", args, consumed, err), ParseResult::NeedMore);
   EXPECT_EQ(parse("*x\r\n", args, consumed, err), ParseResult::Error);
   EXPECT_EQ(parse("*-1\r\n", args, consumed, err), ParseResult::Error);
