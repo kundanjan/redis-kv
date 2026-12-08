@@ -11,6 +11,21 @@ namespace {
 int64_t g_now = 1'000'000;
 int64_t fakeNow() { return g_now; }
 
+// Drain the active sweep completely. sweepStep returns 1 while it evicts,
+// 0 if the check budget is exhausted (scan continues next call), -1 when a
+// full pass completes.
+int drainSweep(Store& s, size_t max_checks = 1000000) {
+  std::string victim;
+  int removed = 0;
+  for (;;) {
+    const int r = s.sweepStep(max_checks, &victim);
+    if (r == 1) { ++removed; continue; }
+    EXPECT_EQ(r, -1);  // must terminate with a completed pass
+    break;
+  }
+  return removed;
+}
+
 }  // namespace
 
 // Active expiry: the sweep must delete expired keys while leaving live ones
@@ -29,18 +44,18 @@ TEST(Expiry, ActiveSweepRemovesExpired) {
   EXPECT_EQ(s.expires(), size_t(N / 2));
 
   // First sweep pass should clean every expired key.
-  std::string victim;
-  int removed = 0;
-  while (s.nextExpired(&victim)) ++removed;
-  EXPECT_EQ(removed, N / 2);
+  EXPECT_EQ(drainSweep(s), N / 2);
   EXPECT_EQ(s.size(), size_t(N / 2));
   EXPECT_EQ(s.expires(), 0u);
-  EXPECT_FALSE(s.nextExpired(&victim));  // subsequent passes find nothing
+
+  std::string victim;
+  EXPECT_EQ(s.sweepStep(1000000, &victim), -1);  // subsequent passes find nothing
 }
 
-TEST(Expiry, ActiveSweepResumesAcrossCalls) {
+TEST(Expiry, ActiveSweepIsBudgetBounded) {
   Store s(fakeNow);
-  for (int i = 0; i < 100; ++i) {
+  const int N = 100;
+  for (int i = 0; i < N; ++i) {
     Store::Entry e;
     e.value = "v";
     e.expiresAtMs = g_now + 500;
@@ -48,19 +63,22 @@ TEST(Expiry, ActiveSweepResumesAcrossCalls) {
   }
   g_now += 1000;
 
-  // Simulate a budget: stop after a few keys, resume from where we left off.
-  int first_batch = 0;
+  // A tiny budget scans at most a few slots per call: it must evict at most
+  // max_checks keys (each eviction stops the call), and return 0 when the
+  // budget is hit rather than completing a pass.
   std::string victim;
+  int first_batch = 0;
   for (int i = 0; i < 7; ++i) {
-    if (!s.nextExpired(&victim)) break;
-    ++first_batch;
+    const int r = s.sweepStep(4, &victim);
+    if (r == 1) { ++first_batch; continue; }
+    EXPECT_EQ(r, 0);  // budget exhausted, not pass-complete
+    break;
   }
-  EXPECT_GT(first_batch, 0);
-  EXPECT_LT(first_batch, 100);
+  EXPECT_EQ(first_batch, 7);  // one eviction per call, budget of 4 slots each
 
-  int rest = 0;
-  while (s.nextExpired(&victim)) ++rest;
-  EXPECT_EQ(first_batch + rest, 100);
+  // Resuming drains the rest.
+  const int rest = drainSweep(s);
+  EXPECT_EQ(first_batch + rest, N);
   EXPECT_EQ(s.size(), 0u);
 }
 
@@ -77,7 +95,7 @@ TEST(Expiry, SweepSkipsLiveKeys) {
 
   g_now += 1;
   std::string victim;
-  ASSERT_TRUE(s.nextExpired(&victim));
+  EXPECT_EQ(s.sweepStep(1000000, &victim), 1);
   EXPECT_EQ(victim, "dead");
 
   Store::Entry got;
@@ -93,10 +111,8 @@ TEST(Expiry, ResetSweepRestarts) {
     e.expiresAtMs = g_now - 1;
     s.set("k" + std::to_string(i), e);
   }
-  std::string victim;
-  int removed = 0;
-  while (s.nextExpired(&victim)) ++removed;
-  EXPECT_EQ(removed, 50);
+  EXPECT_EQ(drainSweep(s), 50);
   s.resetSweep();
-  EXPECT_FALSE(s.nextExpired(&victim));
+  std::string victim;
+  EXPECT_EQ(s.sweepStep(1000000, &victim), -1);
 }

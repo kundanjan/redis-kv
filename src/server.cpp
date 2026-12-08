@@ -17,9 +17,11 @@ namespace kr {
 namespace {
 constexpr size_t kReadChunk = 16384;
 constexpr size_t kMaxInbuf = 64u * 1024 * 1024;   // drop abusive clients
+constexpr size_t kMaxOutbuf = 512u * 1024 * 1024; // client output buffer limit
 constexpr int kEventMax = 1024;
 constexpr int kSweepEveryMs = 25;
 constexpr int kSweepBudgetUs = 500;               // active expiry budget/tick
+constexpr size_t kSweepChecksPerTick = 256;       // max slots inspected per tick
 constexpr int kListenBacklog = 1024;
 
 volatile sig_atomic_t g_stop = 0;
@@ -207,6 +209,14 @@ void Server::processInput(Conn* c) {
       executeCommand(env_, args, c->outbuf, close_conn);
       ++env_.total_commands;
       pos += consumed;  // advance past the completed command
+      if (c->outbuf.size() > kMaxOutbuf) {
+        // Client is consuming replies slower than we produce them; drop it
+        // rather than let memory grow without bound (Redis does the same via
+        // client-output-buffer-limit).
+        c->outbuf = "-ERR client output buffer limit exceeded\r\n";
+        c->dead = true;
+        break;
+      }
       if (close_conn) { c->dead = true; break; }
     } else if (pr == ParseResult::Error) {
       c->outbuf += "-ERR Protocol error: " + err + "\r\n";
@@ -221,7 +231,7 @@ void Server::processInput(Conn* c) {
 
 void Server::setEvents(Conn* c, bool wantOut) {
   epoll_event ev{};
-  ev.events = EPOLLIN | (wantOut ? EPOLLOUT : 0);
+  ev.events = EPOLLIN | (wantOut ? uint32_t(EPOLLOUT) : uint32_t(0));
   ev.data.ptr = c;
   epoll_ctl(epfd_, EPOLL_CTL_MOD, c->fd, &ev);
 }
@@ -249,11 +259,14 @@ bool Server::tryFlush(Conn* c) {
 }
 
 void Server::activeSweep() {
+  // Nothing carries a TTL: skip entirely (the benchmark / normal workload
+  // pays zero cost for active expiry).
+  if (store_.expires() == 0) return;
   const int64_t deadline = nowUs() + kSweepBudgetUs;
   ++env_.store->stats().active_sweeps;
   while (nowUs() < deadline) {
     std::string victim;
-    if (!store_.nextExpired(&victim)) return;  // full pass done
+    if (store_.sweepStep(kSweepChecksPerTick, &victim) < 0) return;  // pass done
   }
 }
 

@@ -47,10 +47,13 @@ class Store {
   enum class IncrStatus { Ok, NotInteger, Overflow };
   IncrStatus incrby(const std::string& key, int64_t delta, int64_t* out);
 
-  // Active expiry. Call repeatedly until false (or until your time budget is
-  // up) to drain expired keys; the scan position is kept between calls.
+  // Active expiry, called by the event loop's timer. Scans at most
+  // max_checks slots, keeping the scan position between calls.
+  // Returns:  1 -> an expired key was evicted (victim filled)
+  //           0 -> budget used up, scan continues next call
+  //          -1 -> a full pass completed without reaching the budget
+  int sweepStep(size_t max_checks, std::string* victim);
   void resetSweep();
-  bool nextExpired(std::string* victim);
 
   void flushAll();
 

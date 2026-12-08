@@ -82,6 +82,31 @@ TEST(HashTable, TombstoneReclamation) {
   EXPECT_LE(double(tomb) / double(occ + tomb + empty), 0.45);
 }
 
+TEST(HashTable, TombstoneChurnReclaimedByRehash) {
+  HashTable t;
+  // Churn: repeatedly insert and delete the same small key set. Live size
+  // stays small, so size-driven growth never fires; without tombstone
+  // reclamation the table would fill with tombstones.
+  double worst_ratio = 0.0;
+  for (int round = 0; round < 50; ++round) {
+    for (int i = 0; i < 200; ++i) {
+      t.insert("ck" + std::to_string(i), "v");
+    }
+    for (int i = 0; i < 200; ++i) {
+      EXPECT_TRUE(t.erase("ck" + std::to_string(i)));
+    }
+    size_t occ = 0, tomb = 0, empty = 0;
+    t.debug_stats(occ, tomb, empty);
+    const double ratio = double(tomb) / double(occ + tomb + empty);
+    worst_ratio = std::max(worst_ratio, ratio);
+  }
+  // Tombstones are bounded: reclamation triggers when they exceed ~25% of
+  // capacity, so churn never accumulates tombstones without limit. (The
+  // bound is not zero because reclamation runs on the next insert after a
+  // delete-only tail.)
+  EXPECT_LE(worst_ratio, 0.45);
+}
+
 TEST(HashTable, IteratorVisitsEveryLiveKeyOnce) {
   HashTable t;
   const int N = 5000;
@@ -90,11 +115,9 @@ TEST(HashTable, IteratorVisitsEveryLiveKeyOnce) {
 
   std::set<std::string> seen;
   HashTable::Iterator it = t.begin();
-  std::string key;
   const HashTable::Slot* slot = nullptr;
-  while (it.next(key, slot)) {
-    EXPECT_EQ(slot->key, key);
-    seen.insert(key);
+  while (it.next(slot)) {
+    seen.insert(slot->key);
   }
   EXPECT_EQ(seen.size(), t.size());
   EXPECT_EQ(t.size(), size_t(N) - N / 5);

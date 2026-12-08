@@ -130,7 +130,7 @@ void Store::resetSweep() {
   sweep_iter_ = HashTable::Iterator(nullptr);
 }
 
-bool Store::nextExpired(std::string* victim) {
+int Store::sweepStep(size_t max_checks, std::string* victim) {
   if (!sweep_started_) {
     // A sweep pass must run against a single, stable table: advance any
     // in-flight incremental rehash to completion before starting, otherwise
@@ -139,18 +139,23 @@ bool Store::nextExpired(std::string* victim) {
     sweep_iter_ = table_.begin();
     sweep_started_ = true;
   }
-  std::string key;
+  size_t checks = 0;
   const HashTable::Slot* slot = nullptr;
-  while (sweep_iter_.next(key, slot)) {
+  while (checks < max_checks && sweep_iter_.next(slot)) {
+    ++checks;
     if (isExpired(*slot)) {
-      evictExpired(key);
-      *victim = key;
-      return true;
+      *victim = slot->key;  // copy only when the key is actually removed
+      evictExpired(*victim);
+      return 1;
     }
   }
-  sweep_started_ = false;
-  sweep_iter_ = HashTable::Iterator(nullptr);
-  return false;
+  if (checks < max_checks) {
+    // The iterator ran out: a full pass completed.
+    sweep_started_ = false;
+    sweep_iter_ = HashTable::Iterator(nullptr);
+    return -1;
+  }
+  return 0;  // budget reached; continue from the same position next tick
 }
 
 void Store::flushAll() {

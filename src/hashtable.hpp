@@ -52,11 +52,12 @@ class HashTable {
 
   // Forward-only iterator over all live entries (primary, then secondary).
   // Safe to use while the table is only being erased (sweep); it is not safe
-  // across insert/grow operations.
+  // across insert/grow operations. next() returns the slot pointer without
+  // copying the key (the caller copies only if it needs to act on the key).
   class Iterator {
    public:
     explicit Iterator(const HashTable* t = nullptr) : table_(t) {}
-    bool next(std::string& key, const Slot*& slot);
+    bool next(const Slot*& slot);
    private:
     const HashTable* table_;
     size_t probe_ = 0;

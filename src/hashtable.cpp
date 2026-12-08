@@ -63,8 +63,20 @@ void HashTable::maybeGrow() {
     primary_.assign(kInitialCap, Slot());
     return;
   }
-  if (size_ + 1 > static_cast<size_t>(kMaxLoad * primary_.size())) {
-    secondary_.assign(primary_.size() * 2, Slot());
+  const size_t live = size_ + 1;
+  const size_t cap = primary_.size();
+  if (live > static_cast<size_t>(kMaxLoad * double(cap))) {
+    // Grow: double the table.
+    secondary_.assign(cap * 2, Slot());
+    migrate_from_ = 0;
+    rehashing_ = true;
+    return;
+  }
+  if (tombstones_ * 4 > cap) {
+    // Tombstones have accumulated (churn workload) but live size is small:
+    // rehash into a same-size table to reclaim them. The incremental
+    // migration path clears tombstones for free on swap.
+    secondary_.assign(cap, Slot());
     migrate_from_ = 0;
     rehashing_ = true;
   }
@@ -213,17 +225,17 @@ void HashTable::debug_stats(size_t& occupied, size_t& tombstones,
   count(secondary_);
 }
 
-bool HashTable::Iterator::next(std::string& key, const Slot*& slot) {
+bool HashTable::Iterator::next(const Slot*& slot) {
   const std::vector<Slot>& p = table_->primary_;
   while (probe_ < p.size()) {
     const Slot& s = p[probe_++];
-    if (s.state == Slot::kOccupied) { key = s.key; slot = &s; return true; }
+    if (s.state == Slot::kOccupied) { slot = &s; return true; }
   }
   const std::vector<Slot>& sec = table_->secondary_;
   while (probe_ < p.size() + sec.size()) {
     const Slot& s = sec[probe_ - p.size()];
     ++probe_;
-    if (s.state == Slot::kOccupied) { key = s.key; slot = &s; return true; }
+    if (s.state == Slot::kOccupied) { slot = &s; return true; }
   }
   return false;
 }
