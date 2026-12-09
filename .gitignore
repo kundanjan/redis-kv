@@ -1,5 +1,7 @@
 build/
 build-*/
+bench_results/
+perf.data
 *.log
 *.o
 *.obj

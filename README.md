@@ -91,8 +91,44 @@ cmake --build build-asan -j$(nproc)
 ctest --test-dir build-asan --output-on-failure
 ```
 
+Fuzzing the RESP parser (requires clang):
+
+```bash
+clang++ -std=c++17 -fsanitize=fuzzer,address,undefined -O1 -g \
+  -Isrc src/resp.cpp tests/fuzz_resp.cpp -o fuzz_resp
+./fuzz_resp -max_len=65536 -runs=1000000
+```
+
 CI (GitHub Actions) builds with `-Wall -Wextra`, runs unit + integration tests,
 compares output against real Redis, and repeats everything under ASan/UBSan.
+![CI](https://github.com/kundanjan/redis-kv/actions/workflows/ci.yml/badge.svg)
+
+## Benchmarks
+
+Full methodology and raw data in [BENCHMARKS.md](BENCHMARKS.md). Same machine,
+same flags, loopback (WSL2 Ubuntu 24.04, Intel i5-13420H), 5 runs per cell,
+median reported. `redis-benchmark -t set,get -c 50 -n 300000 -P 16 --threads 4 -r 300000`.
+
+| value size | cmd | kredis (req/s) | Redis 7.0.15 (req/s) |
+|---|---|---|---|
+| 3 B | SET | 598,802 | 598,802 |
+| 3 B | GET | 600,000 | 598,802 |
+| 256 B | SET | 598,802 | 398,406 |
+| 256 B | GET | 597,610 | 398,936 |
+| 4096 B | SET | 199,601 | 149,551 |
+| 4096 B | GET | 299,401 | 199,336 |
+
+At small value sizes both servers hit the WSL2 loopback/client ceiling, so the
+difference shows at larger values: **kredis is ~30–50% faster than Redis on
+4 KB values** in this environment, and uses less memory for the same dataset:
+
+| 1M keys, 32 B values | RSS |
+|---|---|
+| kredis | 193 MB |
+| Redis | 244 MB |
+
+An earlier profile pass found and fixed a major hot spot (the active-expiry
+sweep scanning the whole table every 25 ms): see [DESIGN.md](DESIGN.md), §3.
 
 ## Supported commands
 
